@@ -19,7 +19,7 @@ import java.util.stream.Collectors;
 @ConditionalOnProperty(prefix = "wallet-provider.portal", name = "enabled", havingValue = "true")
 public class MtcOperatorDirectory {
     private static final Set<String> ALLOWED = Set.of(MtcOperatorAccess.SUPER_ADMIN,
-        MtcOperatorAccess.REGISTRADOR, MtcOperatorAccess.APROBADOR);
+        MtcOperatorAccess.REGISTRADOR, MtcOperatorAccess.APROBADOR, MtcOperatorAccess.GOVERNANCE_ADMIN);
     private final JdbcTemplate jdbc;
     private final MtcPortalAdministration admin;
 
@@ -57,7 +57,7 @@ public class MtcOperatorDirectory {
                 (id, issuer, subject, role, status)
                 VALUES (?, ?, ?, ?, 'ACTIVE')
                 """, id, actor.issuer(), request.subject(),
-                request.roles().contains(MtcOperatorAccess.SUPER_ADMIN) ? "SUPER_ADMIN" : "MESA_DE_PARTES");
+                legacyRole(request.roles()));
         } catch (DuplicateKeyException ex) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Operador MTC ya existe");
         }
@@ -99,11 +99,16 @@ public class MtcOperatorDirectory {
         jdbc.update("""
             UPDATE wallet_provider.wp_mtc_operator SET role = ?, version = version + 1,
                 updated_at = CURRENT_TIMESTAMP WHERE id = ? AND issuer = ?
-            """, request.roles().contains(MtcOperatorAccess.SUPER_ADMIN) ? "SUPER_ADMIN" : "MESA_DE_PARTES",
+            """, legacyRole(request.roles()),
             id, actor.issuer());
         admin.audit(actor, null, "OPERATOR_ROLES_CHANGE", id.toString(), "UPDATED", null);
     }
 
+    private static String legacyRole(Set<String> roles) {
+        if (roles.contains(MtcOperatorAccess.SUPER_ADMIN)) return "SUPER_ADMIN";
+        if (roles.contains(MtcOperatorAccess.REGISTRADOR) || roles.contains(MtcOperatorAccess.APROBADOR)) return "MESA_DE_PARTES";
+        return MtcOperatorAccess.GOVERNANCE_ADMIN;
+    }
     private boolean currentSuperAdmin(UUID id) {
         Boolean exists = jdbc.queryForObject("""
             SELECT EXISTS(SELECT 1 FROM wallet_provider.wp_mtc_operator_role

@@ -45,7 +45,7 @@ public final class MtcPortalAdminController {
 
     @GetMapping("/me")
     public MtcOperatorAccess.Operator me(JwtAuthenticationToken token) {
-        return access.require(token);
+        return access.requireAuthenticatedOperator(token);
     }
     @GetMapping("/entities")
     public List<MtcPortalAdministration.Entity> entities(JwtAuthenticationToken token) {

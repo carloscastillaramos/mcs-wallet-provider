@@ -43,6 +43,11 @@ import org.springframework.web.servlet.config.annotation.EnableWebMvc;
 import pe.gob.mtc.walletprovider.config.SecurityConfig;
 import pe.gob.mtc.walletprovider.identity.HolderIdentityCrypto;
 import pe.gob.mtc.walletprovider.institutional.MtcOperatorAccess;
+import pe.gob.mtc.walletprovider.institutional.MtcGovernancePolicy;
+import pe.gob.mtc.walletprovider.institutional.MtcGovernanceRequestService;
+import pe.gob.mtc.walletprovider.institutional.MtcGovernanceRequestController;
+import pe.gob.mtc.walletprovider.institutional.MtcGovernanceController;
+import pe.gob.mtc.walletprovider.institutional.MtcGovernanceDraftService;
 import pe.gob.mtc.walletprovider.institutional.MtcOperatorDirectory;
 import pe.gob.mtc.walletprovider.institutional.MtcPortalAdminController;
 import pe.gob.mtc.walletprovider.institutional.MtcPortalAdministration;
@@ -61,6 +66,7 @@ import java.time.LocalDate;
 import java.util.Base64;
 import java.util.Date;
 import java.util.Set;
+import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -133,6 +139,10 @@ class MtcPortalHttpSecurityPostgresIntegrationTest {
                                                MtcOperatorDirectory operators) {
             return new MtcPortalAdminController(access, admin, imports, requests, operators);
         }
+        @Bean MtcGovernanceDraftService governanceDrafts(JdbcTemplate jdbc,ObjectMapper mapper) {return new MtcGovernanceDraftService(jdbc,mapper);}
+        @Bean MtcGovernanceController governance(MtcOperatorAccess access,MtcGovernanceDraftService drafts) {return new MtcGovernanceController(access,drafts);}
+        @Bean MtcGovernanceRequestService governanceRequests(JdbcTemplate jdbc,ObjectMapper mapper,MtcGovernanceDraftService drafts) {return new MtcGovernanceRequestService(jdbc,mapper,drafts);}
+        @Bean MtcGovernanceRequestController governanceRequestController(MtcOperatorAccess access,MtcGovernanceRequestService service,ObjectMapper mapper) {return new MtcGovernanceRequestController(access,service,mapper);}
         @Bean JwtDecoder jwtDecoder() {
             NimbusJwtDecoder decoder = NimbusJwtDecoder.withPublicKey((RSAPublicKey) KEY_PAIR.getPublic()).build();
             OAuth2TokenValidator<Jwt> accessOnly = jwt ->
@@ -319,6 +329,81 @@ class MtcPortalHttpSecurityPostgresIntegrationTest {
             .andExpect(status().isUnauthorized());
     }
 
+    @Test void rc138GovernanceDraftVersionsAndRoleIsolation() throws Exception {
+        var mapper=new ObjectMapper();
+        String subject=UUID.randomUUID().toString();
+        String operatorJson=mapper.writeValueAsString(java.util.Map.of("subject",subject,"roles",Set.of("GOVERNANCE_ADMIN")));
+        mvc.perform(post(API+"/operators").header("Authorization",bearer(registrar)).contentType(MediaType.APPLICATION_JSON).content(operatorJson)).andExpect(status().isForbidden());
+        var created=mvc.perform(post(API+"/operators").header("Authorization",bearer(superAdmin)).contentType(MediaType.APPLICATION_JSON).content(operatorJson)).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        String actorId=mapper.readTree(created).get("id").asText();
+        String g=API+"/governance/profiles", id="MTC_MDL_AB", path=g+"/"+id;
+        mvc.perform(get(g)).andExpect(status().isUnauthorized());
+        for(String denied:List.of(registrar,approver)) mvc.perform(get(g).header("Authorization",bearer(denied))).andExpect(status().isForbidden());
+        mvc.perform(get(API+"/me").header("Authorization",bearer(subject))).andExpect(status().isOk()).andExpect(jsonPath("$.roles[0]").value("GOVERNANCE_ADMIN"));
+        mvc.perform(get(API+"/entities").header("Authorization",bearer(subject))).andExpect(status().isForbidden());
+        mvc.perform(get(API+"/requests").header("Authorization",bearer(subject))).andExpect(status().isForbidden());
+        mvc.perform(get(API+"/operators").header("Authorization",bearer(subject))).andExpect(status().isForbidden());
+        mvc.perform(post(API+"/entities/"+entity+"/requests/grants").header("Authorization",bearer(subject)).header("Idempotency-Key",key()).contentType(MediaType.APPLICATION_JSON).content(grantPayload())).andExpect(status().isForbidden());
+        mvc.perform(get(g).header("Authorization",bearer(subject))).andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(5));
+        mvc.perform(get(g+"/not-a-profile").header("Authorization",bearer(subject))).andExpect(status().isNotFound());
+        mvc.perform(get(path).header("Authorization",bearer(subject))).andExpect(status().isOk()).andExpect(jsonPath("$.state").value("DRAFT_NOT_PUBLISHABLE")).andExpect(jsonPath("$.current.version").value(0));
+        var rules=new java.util.LinkedHashMap<>(MtcGovernancePolicy.initial(MtcGovernancePolicy.profile(id)));
+        var input=new java.util.LinkedHashMap<String,Object>(); input.put("expectedVersion",0);input.put("rules",rules);input.put("reason","Primera propuesta sintética");
+        String body=mapper.writeValueAsString(input);
+        mvc.perform(post(path+"/drafts").header("Authorization",bearer(registrar)).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isForbidden());
+        input.put("publish",true);
+        mvc.perform(post(path+"/drafts").header("Authorization",bearer(subject)).contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(input))).andExpect(status().isBadRequest());input.remove("publish");
+        rules.put("portrait",new MtcGovernancePolicy.Rule(MtcGovernancePolicy.Presence.OPTIONAL,MtcGovernancePolicy.Disclosure.UNDECIDED));
+        mvc.perform(post(path+"/drafts").header("Authorization",bearer(subject)).contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(input))).andExpect(status().isBadRequest());
+        rules.put("portrait",MtcGovernancePolicy.initial(MtcGovernancePolicy.profile(id)).get("portrait"));
+        mvc.perform(post(path+"/drafts").header("Authorization",bearer(subject)).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isCreated()).andExpect(jsonPath("$.current.version").value(1)).andExpect(jsonPath("$.current.createdBy").value(actorId));
+        mvc.perform(post(path+"/drafts").header("Authorization",bearer(subject)).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isConflict());
+        rules.put("document_number",new MtcGovernancePolicy.Rule(MtcGovernancePolicy.Presence.REQUIRED,MtcGovernancePolicy.Disclosure.OPTIONAL_IN_REQUEST));
+        input.put("expectedVersion",1);input.put("reason","Segunda propuesta sintética");
+        mvc.perform(post(path+"/drafts").header("Authorization",bearer(superAdmin)).contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(input))).andExpect(status().isCreated()).andExpect(jsonPath("$.current.version").value(2));
+        mvc.perform(get(path+"/history").header("Authorization",bearer(subject))).andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(2)).andExpect(jsonPath("$[0].version").value(2)).andExpect(jsonPath("$[1].rules.document_number.disclosure").value("UNDECIDED"));
+        mvc.perform(get(path+"/history?before=2").header("Authorization",bearer(subject))).andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1));
+        mvc.perform(put(API+"/operators/"+actorId+"/roles").header("Authorization",bearer(superAdmin)).contentType(MediaType.APPLICATION_JSON).content("{\"roles\":[\"MESA_PARTES_REGISTRADOR\"]}")).andExpect(status().isNoContent());
+        mvc.perform(get(g).header("Authorization",bearer(subject))).andExpect(status().isForbidden());
+        mvc.perform(get(API+"/entities").header("Authorization",bearer(subject))).andExpect(status().isOk());
+        assertEquals(2,jdbc.queryForObject("SELECT count(*) FROM wallet_provider.wp_governance_draft_version WHERE issuer=? AND profile_id=?",Integer.class,ISSUER,id));
+        assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM wallet_provider.flyway_schema_history WHERE version='12' AND success",Integer.class));
+        System.out.println("[RC138] SIGNED_PORTAL_RBAC_DRAFT_HISTORY_CONFLICT_ROLE_REMOVAL_PASS");
+    }
+
+    @Test void rc139PolicyReviewSimulationAndIsolation() throws Exception {
+        var mapper=new ObjectMapper();String author=operator(Set.of(MtcOperatorAccess.GOVERNANCE_ADMIN));
+        String g=API+"/governance", profile="MTCDrivingLicenseACredential_SD_JWT";
+        mvc.perform(get(g+"/policy-entities").header("Authorization",bearer(registrar))).andExpect(status().isForbidden());
+        mvc.perform(get(g+"/policy-entities").header("Authorization",bearer(author))).andExpect(status().isOk());
+        var rules=new java.util.LinkedHashMap<>(MtcGovernancePolicy.initial(MtcGovernancePolicy.profile(profile)));
+        rules.put("licenseNumber",new MtcGovernancePolicy.Rule(MtcGovernancePolicy.Presence.REQUIRED,MtcGovernancePolicy.Disclosure.REQUIRED_IN_REQUEST));
+        rules.put("name",new MtcGovernancePolicy.Rule(MtcGovernancePolicy.Presence.OPTIONAL,MtcGovernancePolicy.Disclosure.OPTIONAL_IN_REQUEST));
+        var draft=new java.util.LinkedHashMap<String,Object>();draft.put("expectedVersion",0);draft.put("rules",rules);draft.put("reason","RC139 catálogo de prueba");
+        mvc.perform(post(g+"/profiles/"+profile+"/drafts").header("Authorization",bearer(author)).contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(draft))).andExpect(status().isCreated());
+        var body=new java.util.LinkedHashMap<String,Object>();body.put("entityId",entityId);body.put("variant","SD_A");body.put("purpose","CONTROL_VIAL");body.put("draftVersion",1);body.put("reason","RC139 propuesta de prueba");
+        body.put("fields",java.util.Map.of("required",List.of("licenseNumber"),"optional",List.of("documentNumber")));
+        mvc.perform(post(g+"/policies").header("Authorization",bearer(author)).contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(body))).andExpect(status().isBadRequest());
+        body.put("fields",java.util.Map.of("required",List.of("licenseNumber"),"optional",List.of("name")));
+        String valid=mapper.writeValueAsString(body);
+        mvc.perform(post(g+"/policies").header("Authorization",bearer(registrar)).contentType(MediaType.APPLICATION_JSON).content(valid)).andExpect(status().isForbidden());
+        var response=mvc.perform(post(g+"/policies").header("Authorization",bearer(author)).contentType(MediaType.APPLICATION_JSON).content(valid)).andExpect(status().isCreated()).andExpect(jsonPath("$.state").value("PENDING_REVIEW")).andReturn().getResponse().getContentAsString();
+        String id=mapper.readTree(response).get("id").asText(), path=g+"/policies/"+id;
+        String decision=mapper.writeValueAsString(java.util.Map.of("decision","APPROVED_NOT_PUBLISHED","reason","RC139 revisión sintética"));
+        mvc.perform(post(path+"/review").header("Authorization",bearer(author)).contentType(MediaType.APPLICATION_JSON).content(decision)).andExpect(status().isForbidden());
+        mvc.perform(post(path+"/simulate").header("Authorization",bearer(author)).contentType(MediaType.APPLICATION_JSON).content("{\"optionalAccepted\":[\"documentNumber\"]}")).andExpect(status().isBadRequest());
+        mvc.perform(post(path+"/simulate").header("Authorization",bearer(author)).contentType(MediaType.APPLICATION_JSON).content("{\"optionalAccepted\":[]}")).andExpect(status().isOk()).andExpect(jsonPath("$.attributes.length()").value(1)).andExpect(jsonPath("$.attributes[0]").value("licenseNumber"));
+        mvc.perform(post(path+"/review").header("Authorization",bearer(superAdmin)).contentType(MediaType.APPLICATION_JSON).content(decision)).andExpect(status().isOk()).andExpect(jsonPath("$.state").value("APPROVED_NOT_PUBLISHED"));
+        mvc.perform(post(path+"/review").header("Authorization",bearer(superAdmin)).contentType(MediaType.APPLICATION_JSON).content(decision)).andExpect(status().isConflict());
+        String stale=mapper.readTree(mvc.perform(post(g+"/policies").header("Authorization",bearer(author)).contentType(MediaType.APPLICATION_JSON).content(valid)).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).get("id").asText();
+        draft.put("expectedVersion",1);mvc.perform(post(g+"/profiles/"+profile+"/drafts").header("Authorization",bearer(author)).contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(draft))).andExpect(status().isCreated());
+        mvc.perform(post(g+"/policies/"+stale+"/review").header("Authorization",bearer(superAdmin)).contentType(MediaType.APPLICATION_JSON).content(decision)).andExpect(status().isConflict());
+        mvc.perform(get(g+"/metrics").header("Authorization",bearer(author))).andExpect(status().isOk()).andExpect(jsonPath("$.scope").value("PROVIDER_ONLY")).andExpect(jsonPath("$.activeInstallations").doesNotExist()).andExpect(jsonPath("$.issuance").value("NOT_CONNECTED"));
+        mvc.perform(get(g+"/metrics").header("Authorization",bearer(superAdmin))).andExpect(status().isOk()).andExpect(jsonPath("$.activeInstallations").isNumber());
+        assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM wallet_provider.wp_governance_policy_review WHERE policy_id=?",Integer.class,UUID.fromString(id)));
+        assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM wallet_provider.flyway_schema_history WHERE version='13' AND success",Integer.class));
+        System.out.println("[RC139] POLICY_REVIEW_SIMULATION_STALE_VERSION_RBAC_METRICS_PASS");
+    }
     private int countGrants() {
         return jdbc.queryForObject("SELECT count(*) FROM wallet_provider.wp_verifier_grant WHERE entity_id = ?",
             Integer.class, entityId);

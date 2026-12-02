@@ -14,6 +14,7 @@ import java.util.UUID;
 public final class MtcOperatorAccess {
     public static final String SUPER_ADMIN = "SUPER_ADMIN";
     public static final String REGISTRADOR = "MESA_PARTES_REGISTRADOR";
+    public static final String GOVERNANCE_ADMIN = "GOVERNANCE_ADMIN";
     public static final String APROBADOR = "MESA_PARTES_APROBADOR";
 
     private final JdbcTemplate jdbc;
@@ -21,11 +22,12 @@ public final class MtcOperatorAccess {
 
     public record Operator(UUID id, String issuer, String subject, Set<String> roles) {
         public boolean isSuperAdmin() { return roles.contains(SUPER_ADMIN); }
+        public boolean canGovern() { return isSuperAdmin() || roles.contains(GOVERNANCE_ADMIN); }
         public boolean canRegister() { return isSuperAdmin() || roles.contains(REGISTRADOR); }
         public boolean canApprove() { return isSuperAdmin() || roles.contains(APROBADOR); }
     }
 
-    public Operator require(JwtAuthenticationToken jwt) {
+    public Operator requireAuthenticatedOperator(JwtAuthenticationToken jwt) {
         if (jwt == null || !jwt.isAuthenticated() || jwt.getToken().getIssuer() == null)
             throw forbidden();
         String issuer = jwt.getToken().getIssuer().toString();
@@ -46,6 +48,17 @@ public final class MtcOperatorAccess {
         return new Operator(user.id(), issuer, subject, roles);
     }
 
+    // Legacy portal reads remain reserved to Mesa de Partes and SUPER_ADMIN.
+    public Operator require(JwtAuthenticationToken jwt) {
+        Operator op = requireAuthenticatedOperator(jwt);
+        if (!op.canRegister() && !op.canApprove()) throw forbidden();
+        return op;
+    }
+    public Operator requireGovernance(JwtAuthenticationToken jwt) {
+        Operator op = requireAuthenticatedOperator(jwt);
+        if (!op.canGovern()) throw forbidden();
+        return op;
+    }
     public Operator requireRegister(JwtAuthenticationToken jwt) {
         Operator op = require(jwt);
         if (!op.canRegister()) throw forbidden();
