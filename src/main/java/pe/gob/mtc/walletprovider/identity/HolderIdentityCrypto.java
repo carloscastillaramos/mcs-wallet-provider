@@ -133,6 +133,13 @@ public final class HolderIdentityCrypto {
         }
     }
 
+    /** Portal display only: never expose a decrypted document to a controller. */
+    public String maskedDni(byte[] blob, int version) {
+        if (blob == null) return null;
+        if (version != keyVersion) throw new SecurityException("Identity key version unavailable");
+        return "••••" + decryptDni(blob).substring(4);
+    }
+
     public static void validateDni(String dni) {
         if (dni == null || !dni.matches("[0-9]{8}"))
             throw new IllegalArgumentException("Accredited document invalid");

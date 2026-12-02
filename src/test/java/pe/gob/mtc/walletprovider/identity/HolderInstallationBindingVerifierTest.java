@@ -64,6 +64,18 @@ class HolderInstallationBindingVerifierTest {
         assertDoesNotThrow(() -> verifier(jdbc).verifyActiveInstallationForStart(INSTALLATION, thumbprint(own)));
     }
     @Test
+    void verifierRequiresLinkedActiveInstallationAndExactKey() throws Exception {
+        KeyPair own=key(); KeyPair other=key(); JdbcTemplate jdbc=mock(JdbcTemplate.class);
+        var service=verifier(jdbc);
+        stubStart(jdbc,"ACTIVE",pem(own),true);
+        assertDoesNotThrow(()->service.verifyActiveInstallationForVerifier(INSTALLATION,thumbprint(own)));
+        assertThrows(SecurityException.class,()->service.verifyActiveInstallationForVerifier(INSTALLATION,thumbprint(other)));
+        stubStart(jdbc,"ACTIVE",pem(own),false);
+        assertThrows(SecurityException.class,()->service.verifyActiveInstallationForVerifier(INSTALLATION,thumbprint(own)));
+        stubStart(jdbc,"REVOKED",pem(own),true);
+        assertThrows(SecurityException.class,()->service.verifyActiveInstallationForVerifier(INSTALLATION,thumbprint(own)));
+    }
+    @Test
     void startRejectsOtherInstallationKey() throws Exception {
         KeyPair own = key();
         KeyPair wrong = key();

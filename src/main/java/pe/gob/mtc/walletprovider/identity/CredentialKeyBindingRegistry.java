@@ -120,6 +120,25 @@ public class CredentialKeyBindingRegistry {
         return Boolean.TRUE.equals(allowed);
     }
 
+    /** Installation is resolved by the same accredited binding, never by the client. */
+    public String activeAccreditedInstallation(String credentialKeyThumbprint,String issuerNonce) {
+        assertEnabled();
+        if (credentialKeyThumbprint==null || !credentialKeyThumbprint.matches("[A-Za-z0-9_-]{43}"))
+            throw new SecurityException("Invalid key thumbprint");
+        byte[] digest=nonceDigest(issuerNonce);
+        var installations=jdbc.queryForList("SELECT i.id "+
+            "FROM wallet_provider.wp_credential_key_binding b " +
+            "JOIN wallet_provider.wp_installation i ON i.id=b.installation_id AND i.status='ACTIVE' " +
+            "JOIN wallet_provider.wp_installation_holder ih ON ih.installation_id=i.id AND ih.status='ACTIVE' " +
+            "JOIN wallet_provider.wp_identity_session s ON s.id=ih.identity_session_id AND s.installation_id=i.id " +
+            "AND s.status='COMPLETED' AND s.purpose='HOLDER_ENROLLMENT' " +
+            "AND s.consumed_at IS NOT NULL AND s.evidence_digest IS NOT NULL " +
+            "WHERE b.credential_key_thumbprint=? AND b.issuer_nonce_sha256=? " +
+            "AND b.expires_at>CURRENT_TIMESTAMP",
+            String.class,credentialKeyThumbprint,digest);
+        return installations.size()==1 ? installations.getFirst() : null;
+    }
+
     private void assertEnabled() {
         if (!enabled || !holderIdentityEnabled || !identityAttestationRequired)
             throw new SecurityException("Credential key binding lookup is not enabled");

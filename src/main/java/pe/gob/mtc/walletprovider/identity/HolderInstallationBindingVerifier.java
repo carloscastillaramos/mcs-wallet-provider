@@ -32,7 +32,7 @@ public class HolderInstallationBindingVerifier {
         "WHERE h.installation_id = i.id) AS has_holder " +
         "FROM wallet_provider.wp_identity_session s " +
         "JOIN wallet_provider.wp_installation i ON i.id = s.installation_id " +
-        "WHERE s.id = ? AND i.id = ?";
+        "WHERE s.id = ? AND i.id = ? AND i.app_identifier <> 'pe.gob.mtc.bdigital.lab.revocation'";
 
     private final JdbcTemplate jdbc;
     private final ProofVerifier proof;
@@ -99,16 +99,26 @@ public class HolderInstallationBindingVerifier {
      */
     @Transactional(readOnly = true)
     public void verifyActiveInstallationForStart(String installationId, String attestedKeyThumbprint) {
+        verifyActiveInstallation(installationId, attestedKeyThumbprint, false);
+    }
+
+    /** Verifier discovery is the opposite of enrollment-start: a holder must exist. */
+    @Transactional(readOnly = true)
+    public void verifyActiveInstallationForVerifier(String installationId, String attestedKeyThumbprint) {
+        verifyActiveInstallation(installationId, attestedKeyThumbprint, true);
+    }
+
+    private void verifyActiveInstallation(String installationId, String attestedKeyThumbprint, boolean requireHolder) {
         if (!validUuid(installationId) || attestedKeyThumbprint == null ||
                 !attestedKeyThumbprint.matches("[A-Za-z0-9_-]{43}")) throw rejected();
         List<StartState> rows = jdbc.query("SELECT i.status, i.public_key, " +
                 "EXISTS (SELECT 1 FROM wallet_provider.wp_installation_holder h " +
                 "WHERE h.installation_id = i.id) AS has_holder " +
-                "FROM wallet_provider.wp_installation i WHERE i.id = ?",
+                "FROM wallet_provider.wp_installation i WHERE i.id = ? AND i.app_identifier <> 'pe.gob.mtc.bdigital.lab.revocation'",
                 (rs, row) -> new StartState(rs.getString("status"),
                     rs.getString("public_key"), rs.getBoolean("has_holder")), installationId);
         if (rows.size() != 1 || !"ACTIVE".equals(rows.getFirst().status()) ||
-                rows.getFirst().hasHolder()) throw rejected();
+                rows.getFirst().hasHolder() != requireHolder) throw rejected();
         String storedThumbprint = thumbprintFromStoredPem(rows.getFirst().publicKey());
         if (!constantTimeEquals(storedThumbprint.getBytes(StandardCharsets.US_ASCII),
                 attestedKeyThumbprint.getBytes(StandardCharsets.US_ASCII))) throw rejected();

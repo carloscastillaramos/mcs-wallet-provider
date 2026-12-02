@@ -1,0 +1,5 @@
+# Diagnóstico de posesión criptográfica — rc78
+
+La clase `LabProofStore` es una máquina de desafíos en memoria, independiente de las tablas y del servicio de enrolamiento. El resultado `PROOF_VALID_ONLY` verifica una firma ECDSA sobre el mensaje contextual; no certifica el origen de una clave, no concede permisos y no devuelve una atestación. El único consumidor previsto es el gateway TLS del laboratorio. Las dos rutas `/api/v1/lab/android/pop/{challenge,verify}` están condicionadas a perfil y flag explícitos, y el controlador comprueba los perfiles activos, la dirección de escucha y el datasource efectivo. El acceso a las rutas solo se admite desde loopback. La configuración de seguridad institucional no se modifica.
+
+No activar `MTC_LAB_REMOTE_POP_ENABLED` fuera de la ejecución automatizada del laboratorio. Las operaciones de enrolamiento, atestación y acreditación permanecen independientes. Las pruebas Spring `LabProofStoreTest` deben ejecutarse con Maven local antes de aceptar el aislamiento a nivel de aplicación. La prueba Java aislada con reloj controlado forma parte de `scripts/tests/test_mtc_lab_v0878.py`.

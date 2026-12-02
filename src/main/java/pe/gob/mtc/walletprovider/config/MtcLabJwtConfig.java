@@ -40,6 +40,9 @@ public class MtcLabJwtConfig {
     static final String VERIFIER_CLIENT = "mtc-lab-verifier-m2m";
     static final String VERIFIER_SCOPE = "mtc-wallet-provider/wallet.verifier.authorize";
 
+    static final String RECHECK_CLIENT = "mtc-lab-verify-recheck";
+    static final String RECHECK_SCOPE = "mtc-wallet-provider/wallet.verifier.recheck";
+
     @Bean
     JwtDecoder mtcLabJwtDecoder(
         @Value("${wallet.cognito.issuer-uri:}") String issuer,
@@ -52,7 +55,9 @@ public class MtcLabJwtConfig {
         @Value("${wallet-provider.identity.certify-m2m.client-ids:}") String m2mClientIds,
         @Value("${MTC_LAB_VERIFIER_M2M_ENABLED:false}") boolean verifier,
         @Value("${wallet-provider.verifier-m2m.enabled:false}") boolean verifierEndpoint,
-        @Value("${wallet-provider.verifier-m2m.client-ids:}") String verifierClients) {
+        @Value("${wallet-provider.verifier-m2m.client-ids:}") String verifierClients,
+        @Value("${mtc.verifier.recheck.enabled:false}") boolean recheck,
+        @Value("${mtc.verifier.recheck.client-ids:}") String recheckClients) {
         if (!privateLab || !portalEnabled || !LAB_ISSUER.equals(issuer) ||
             !LAB_CLIENT.equals(portalClientIds) || !"127.0.0.1".equals(bindAddress)) {
             throw new IllegalStateException("Disposable local lab JWT configuration is not isolated");
@@ -64,11 +69,12 @@ public class MtcLabJwtConfig {
         if (verifier != verifierEndpoint || (verifier && !VERIFIER_CLIENT.equals(verifierClients))) {
             throw new IllegalStateException("Disposable verifier M2M configuration mismatch");
         }
+        if (recheck && (!verifier || !RECHECK_CLIENT.equals(recheckClients))) throw new IllegalStateException("Lab recheck configuration mismatch");
         NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSetUri(LAB_JWKS)
             .jwsAlgorithm(SignatureAlgorithm.RS256)
             .build();
         decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
-            JwtValidators.createDefaultWithIssuer(LAB_ISSUER), labAccessValidator(m2m, verifier)));
+            JwtValidators.createDefaultWithIssuer(LAB_ISSUER), labAccessValidator(m2m, verifier, recheck)));
         return decoder;
     }
 
@@ -81,6 +87,10 @@ public class MtcLabJwtConfig {
     }
 
     static OAuth2TokenValidator<Jwt> labAccessValidator(boolean m2m, boolean verifier) {
+        return labAccessValidator(m2m, verifier, false);
+    }
+
+    static OAuth2TokenValidator<Jwt> labAccessValidator(boolean m2m, boolean verifier, boolean recheck) {
         return jwt -> {
             String scope = jwt.getClaimAsString("scope");
             boolean allowed = "access".equals(jwt.getClaimAsString("token_use"))
@@ -101,7 +111,12 @@ public class MtcLabJwtConfig {
                 && jwt.getIssuedAt() != null && jwt.getExpiresAt() != null
                 && jwt.getExpiresAt().isAfter(jwt.getIssuedAt())
                 && !jwt.getExpiresAt().isAfter(jwt.getIssuedAt().plusSeconds(300));
-            return (allowed || machine || verifierMachine)
+            boolean recheckMachine = recheck && "access".equals(jwt.getClaimAsString("token_use"))
+                && RECHECK_CLIENT.equals(jwt.getClaimAsString("client_id")) && RECHECK_CLIENT.equals(jwt.getSubject())
+                && java.util.List.of(RECHECK_CLIENT).equals(jwt.getAudience()) && RECHECK_SCOPE.equals(scope)
+                && jwt.getIssuedAt() != null && jwt.getExpiresAt() != null
+                && jwt.getExpiresAt().isAfter(jwt.getIssuedAt()) && !jwt.getExpiresAt().isAfter(jwt.getIssuedAt().plusSeconds(300));
+            return (allowed || machine || verifierMachine || recheckMachine)
                 ? OAuth2TokenValidatorResult.success()
                 : OAuth2TokenValidatorResult.failure(
                     new OAuth2Error("invalid_token", "Lab portal access token required", null));

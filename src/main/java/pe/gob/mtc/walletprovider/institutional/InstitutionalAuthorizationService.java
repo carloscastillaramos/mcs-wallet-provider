@@ -17,9 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Service
 public class InstitutionalAuthorizationService {
-    private static final String SQL = """
-        SELECT EXISTS (
-            SELECT 1
+    private static final String AUTHORIZATION_ROWS = """
               FROM wallet_provider.wp_installation i
               JOIN wallet_provider.wp_installation_holder ih
                 ON ih.installation_id = i.id
@@ -37,7 +35,7 @@ public class InstitutionalAuthorizationService {
                AND g.dni_hmac = h.dni_hmac
               JOIN wallet_provider.wp_entity e
                 ON e.id = g.entity_id
-             WHERE i.id = ? AND e.code = ?
+             WHERE i.id = ?
                AND i.status = 'ACTIVE'
                AND ih.status = 'ACTIVE'
                AND ids.status = 'COMPLETED' AND ids.consumed_at IS NOT NULL
@@ -46,8 +44,12 @@ public class InstitutionalAuthorizationService {
                AND g.valid_from <= CURRENT_TIMESTAMP
                AND (g.valid_until IS NULL OR g.valid_until > CURRENT_TIMESTAMP)
                AND vi.status = 'ACTIVE'
-        )
         """;
+    private static final String SQL = "SELECT EXISTS (SELECT 1 " + AUTHORIZATION_ROWS + " AND e.code = ?)";
+    private static final String EPOCH_SQL = """
+        SELECT concat_ws(':', i.auth_generation, ih.auth_generation, h.auth_generation,
+            ids.auth_generation, vi.auth_generation, g.auth_generation, e.auth_generation)
+        """ + AUTHORIZATION_ROWS + " AND e.code = ?";
 
     private final JdbcTemplate jdbc;
 
@@ -67,6 +69,36 @@ public class InstitutionalAuthorizationService {
         } catch (DataAccessException ex) {
             // No cache positiva ni fallback a ALLOW. El consumidor debe tratar
             // indisponibilidad de Provider como rechazo de operación.
+            throw new IllegalStateException("Institutional authorization unavailable", ex);
+        }
+    }
+
+    /** Same eligibility predicate and generation vector in one PostgreSQL statement/snapshot. */
+    @Transactional(readOnly = true)
+    public String checkVerifiedInstallationEpoch(String installationId, String entityCode) {
+        if (installationId == null || installationId.isBlank() || entityCode == null || entityCode.isBlank()) return null;
+        try {
+            var rows = jdbc.query(EPOCH_SQL, (rs, n) -> rs.getString(1), installationId, entityCode);
+            if (rows.size() != 1) return null;
+            String epoch = rows.getFirst();
+            return epoch != null && epoch.matches("[1-9][0-9]{0,18}(:[1-9][0-9]{0,18}){6}") ? epoch : null;
+        } catch (DataAccessException ex) {
+            throw new IllegalStateException("Institutional authorization unavailable", ex);
+        }
+    }
+
+    /** Same authorization predicate; never enumerate the global entity directory. */
+    @Transactional(readOnly = true)
+    public java.util.List<String> authorizedEntityCodes(String installationId) {
+        if (installationId == null || installationId.isBlank()) return java.util.List.of();
+        try {
+            var rows = jdbc.query("SELECT DISTINCT e.code " + AUTHORIZATION_ROWS +
+                " ORDER BY e.code LIMIT 65", (rs, n) -> rs.getString(1), installationId);
+            if (rows.size() > 64 || rows.stream().anyMatch(code -> code == null ||
+                !code.matches("[A-Za-z0-9_-]{2,32}")))
+                throw new IllegalStateException("Institutional authorization unavailable");
+            return java.util.List.copyOf(rows);
+        } catch (DataAccessException ex) {
             throw new IllegalStateException("Institutional authorization unavailable", ex);
         }
     }

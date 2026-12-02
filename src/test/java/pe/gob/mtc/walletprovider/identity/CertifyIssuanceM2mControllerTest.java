@@ -46,4 +46,16 @@ class CertifyIssuanceM2mControllerTest {
         }
         verifyNoInteractions(registry);
     }
+    @Test void managedIssuanceReturnsOnlyAccreditedInstallation() {
+        org.springframework.test.util.ReflectionTestUtils.setField(controller,"credentialLifecycle",true);
+        String id="01234567-89ab-cdef-0123-456789abcdef";
+        when(registry.activeAccreditedInstallation(request.credentialKeyThumbprint(),request.issuerNonce())).thenReturn(id);
+        var response=controller.authorize(request);
+        assertEquals(204,response.getStatusCode().value());
+        assertEquals(id,response.getHeaders().getFirst("X-MTC-Issuance-Installation"));
+        assertNull(response.getBody());
+        when(registry.activeAccreditedInstallation(request.credentialKeyThumbprint(),request.issuerNonce())).thenReturn(null);
+        assertThrows(ResponseStatusException.class,()->controller.authorize(request));
+        verify(registry,never()).activeAccreditedBinding(anyString(),anyString());
+    }
 }

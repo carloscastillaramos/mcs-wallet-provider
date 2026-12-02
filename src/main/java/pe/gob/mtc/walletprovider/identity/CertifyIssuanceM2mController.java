@@ -30,6 +30,8 @@ import java.util.Objects;
         havingValue = "true")
 public final class CertifyIssuanceM2mController {
     private final CredentialKeyBindingRegistry registry;
+    @org.springframework.beans.factory.annotation.Value("${WALLET_CERTIFY_CREDENTIAL_REVOCATION_ENABLED:false}")
+    private boolean credentialLifecycle;
 
     public CertifyIssuanceM2mController(CredentialKeyBindingRegistry registry) {
         this.registry = Objects.requireNonNull(registry);
@@ -41,6 +43,13 @@ public final class CertifyIssuanceM2mController {
 
     @PostMapping("/authorize-issuance")
     public ResponseEntity<Void> authorize(@Valid @RequestBody AuthorizeRequest request) {
+        if (credentialLifecycle) {
+            String installation=registry.activeAccreditedInstallation(request.credentialKeyThumbprint(),request.issuerNonce());
+            if (installation==null || !installation.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"))
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Issuance not authorized");
+            return ResponseEntity.noContent().cacheControl(CacheControl.noStore())
+                .header("X-MTC-Issuance-Installation",installation).build();
+        }
         if (!registry.activeAccreditedBinding(request.credentialKeyThumbprint(), request.issuerNonce())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Issuance not authorized");
         }

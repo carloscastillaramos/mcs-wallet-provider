@@ -6,6 +6,8 @@ import com.nimbusds.jose.jwk.*;
 import com.nimbusds.jwt.*;
 import pe.gob.mtc.walletprovider.config.ProviderProperties;
 import org.springframework.stereotype.Component;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.env.Environment;
 import java.io.FileInputStream;
 import java.security.*;
 import java.security.interfaces.*;
@@ -19,13 +21,19 @@ public class AttestationSigner {
     private final PrivateKey privateKey;
     private final JWK publicJwk;
     private final String issuer;
+    private final String verifierPermitIssuer;
     private final String keyId;
     private final JWSAlgorithm algorithm;
     private final List<Base64> certificateChain;
     private final String walletClientId;
 
     public AttestationSigner(ProviderProperties config) throws Exception {
+        this(config,null);
+    }
+    @Autowired
+    public AttestationSigner(ProviderProperties config, Environment env) throws Exception {
         var p=config.signing();
+        this.verifierPermitIssuer=resolveVerifierPermitIssuer(p.issuer(),env);
         if (p.password()==null || p.password().isBlank()) throw new IllegalStateException("SIGNING_KEYSTORE_PASSWORD required");
         KeyStore ks=KeyStore.getInstance("PKCS12");
         try(var input=new FileInputStream(p.keyStore())) { ks.load(input,p.password().toCharArray()); }
@@ -49,6 +57,24 @@ public class AttestationSigner {
             publicJwk=new com.nimbusds.jose.jwk.ECKey.Builder(Curve.P_256,ec).keyID(keyId).algorithm(algorithm).keyUse(KeyUse.SIGNATURE).build();
         } else throw new IllegalStateException("Only RSA or P-256 signing keys supported");
     }
+    // Only the explicitly isolated LAB profile can split the permit issuer.
+    // The institutional/default issuer and all attestation/issuance tokens remain unchanged.
+    static String resolveVerifierPermitIssuer(String issuer, Environment env) {
+        String candidate=env==null ? null : env.getProperty("MTC_LAB_VERIFIER_PERMIT_ISSUER");
+        if(candidate==null || candidate.isEmpty()) return issuer;
+        if(!"https://127.0.0.1:18081/mtc-lab-provider".equals(candidate)
+            || !"mtc-local-lab-v070".equals(issuer)
+            || !Set.of("local","mtc-lab-v076").equals(new HashSet<>(Arrays.asList(env.getActiveProfiles())))
+            || !"true".equals(env.getProperty("MTC_LAB_LOCAL_ONLY"))
+            || !"true".equals(env.getProperty("MTC_LAB_VERIFIER_M2M_ENABLED"))
+            || !"true".equals(env.getProperty("MTC_VERIFIER_M2M_ENABLED"))
+            || !"127.0.0.1".equals(env.getProperty("server.address"))
+            || !"jdbc:postgresql://127.0.0.1:55440/mtclab_provider_db".equals(env.getProperty("spring.datasource.url"))
+            || !"mtclab_provider".equals(env.getProperty("spring.datasource.username")))
+            throw new IllegalStateException("LAB verifier permit issuer isolation required");
+        return candidate;
+    }
+    public String verifierPermitIssuer() { return verifierPermitIssuer; }
     public Map<String,Object> jwks() { return new JWKSet(publicJwk).toJSONObject(true); }
     private String sign(JWSObjectTypeAndClaims spec) {
         try {
@@ -92,10 +118,12 @@ public class AttestationSigner {
     public String issue(String subject,String audience,String purpose,Map<String,Object> claims,long seconds) {
         try {
             Instant now=Instant.now();
-            JWTClaimsSet.Builder builder=new JWTClaimsSet.Builder().issuer(issuer).subject(subject).audience(audience)
+            boolean verifierPermit="MTC_VERIFIER_PERMIT".equals(purpose) && "mtc-inji-verify".equals(audience);
+            JWTClaimsSet.Builder builder=new JWTClaimsSet.Builder().issuer(verifierPermit ? verifierPermitIssuer : issuer).subject(subject).audience(audience)
                 .issueTime(Date.from(now)).notBeforeTime(Date.from(now)).expirationTime(Date.from(now.plusSeconds(seconds)))
                 .jwtID(UUID.randomUUID().toString()).claim("purpose",purpose);
             claims.forEach(builder::claim);
+            if(verifierPermit) builder.issuer(verifierPermitIssuer);
             SignedJWT jwt=new SignedJWT(new JWSHeader.Builder(algorithm).type(JOSEObjectType.JWT).keyID(keyId).build(),builder.build());
             if(algorithm.equals(JWSAlgorithm.RS256)) jwt.sign(new RSASSASigner((RSAPrivateKey)privateKey));
             else jwt.sign(new ECDSASigner((ECPrivateKey)privateKey));

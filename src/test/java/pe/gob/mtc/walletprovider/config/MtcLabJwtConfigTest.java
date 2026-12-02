@@ -132,6 +132,23 @@ class MtcLabJwtConfigTest {
         assertTrue(MtcLabJwtConfig.labAccessValidator(false,true).validate(token(client,"access",scope,client)).hasErrors());
     }
 
+    @Test void recheckClientAndScopeAreIndependentAndOptIn() {
+        String client=MtcLabJwtConfig.RECHECK_CLIENT, scope=MtcLabJwtConfig.RECHECK_SCOPE;
+        Instant now=Instant.now();
+        Jwt valid=Jwt.withTokenValue("synthetic-only").header("alg","RS256").subject(client)
+            .claim("iss","http://127.0.0.1:18090").claim("aud",List.of(client))
+            .claim("client_id",client).claim("token_use","access").claim("scope",scope)
+            .issuedAt(now).expiresAt(now.plusSeconds(120)).build();
+        assertTrue(MtcLabJwtConfig.labAccessValidator(true,true,false).validate(valid).hasErrors());
+        assertFalse(MtcLabJwtConfig.labAccessValidator(true,true,true).validate(valid).hasErrors());
+        runner().withPropertyValues("mtc.verifier.recheck.enabled=true", "mtc.verifier.recheck.client-ids="+client)
+            .run(ctx -> assertNotNull(ctx.getStartupFailure()));
+        runner().withPropertyValues("MTC_LAB_VERIFIER_M2M_ENABLED=true",
+            "wallet-provider.verifier-m2m.enabled=true", "wallet-provider.verifier-m2m.client-ids=mtc-lab-verifier-m2m",
+            "mtc.verifier.recheck.enabled=true", "mtc.verifier.recheck.client-ids="+client)
+            .run(ctx -> assertNull(ctx.getStartupFailure()));
+    }
+
     private static Jwt token(String client, String use, String scope, String aud) {
         return Jwt.withTokenValue("synthetic-not-signed-never-accepted-by-decoder")
             .header("alg", "RS256")

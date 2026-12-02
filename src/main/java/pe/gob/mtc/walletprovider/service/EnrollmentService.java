@@ -121,6 +121,8 @@ public class EnrollmentService {
             UPDATE wallet_provider.wp_identity_session SET status='CANCELLED'
             WHERE installation_id=? AND status='PENDING'
             """, i.id);
+        // Durable notification in the SAME transaction as device revocation.
+        jdbc.update("INSERT INTO wallet_provider.wp_certify_revocation_outbox(installation_id) VALUES (?) ON CONFLICT DO NOTHING",i.id);
         audit.save(new Audit(i.id,"REVOKE","ACCEPTED",null));
     }
     @Transactional
@@ -177,7 +179,7 @@ public class EnrollmentService {
     }
     private Installation active(String id,String platform) {
         Installation i=installations.lockById(id).orElseThrow(()->new SecurityException("Unknown installation"));
-        if(!platform.equals(i.platform) || !"ACTIVE".equals(i.status)) throw new SecurityException("Installation not active");
+        if("pe.gob.mtc.bdigital.lab.revocation".equals(i.appIdentifier) || !platform.equals(i.platform) || !"ACTIVE".equals(i.status)) throw new SecurityException("Installation not active");
         return i;
     }
     private AttestationResponse issue(Installation i,String purpose) {

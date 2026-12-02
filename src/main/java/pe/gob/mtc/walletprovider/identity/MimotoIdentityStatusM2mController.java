@@ -50,11 +50,27 @@ public final class MimotoIdentityStatusM2mController {
     @PostMapping("/verifier-eligible")
     public ResponseEntity<EligibilityResponse> eligible(@Valid @RequestBody EligibilityRequest req) {
         if (binding == null || institution == null) throw new SecurityException("Unavailable");
-        // Key originates from MiMoto's fresh OAuth Client Attestation and signed PoP.
-        binding.verifyActiveInstallationForStart(req.installationId(), req.keyThumbprint());
+        // Enrollment-start rejects installations with an existing holder. Use the
+        // authoritative accredited-status check, which also verifies the enrolled key.
+        binding.verifyActiveInstallationForVerifier(req.installationId(), req.keyThumbprint());
+        var current = service.get(req.installationId(), req.keyThumbprint());
+        if (!current.walletAccessAllowed() || current.state() != HolderIdentityStatusService.State.ACCREDITED)
+            return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new EligibilityResponse(false));
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(
             new EligibilityResponse(institution.checkVerifiedInstallation(req.installationId(),
                 req.entityCode()) == InstitutionalAuthorizationService.Decision.ALLOW));
+    }
+
+    public record VerifierEntitiesResponse(java.util.List<String> entities) { }
+
+    @PostMapping("/verifier-entities")
+    public ResponseEntity<VerifierEntitiesResponse> entities(@Valid @RequestBody StatusRequest req) {
+        if (binding == null || institution == null) throw new SecurityException("Unavailable");
+        binding.verifyActiveInstallationForVerifier(req.installationId(), req.keyThumbprint());
+        var current = service.get(req.installationId(), req.keyThumbprint());
+        var codes = current.walletAccessAllowed() && current.state() == HolderIdentityStatusService.State.ACCREDITED
+            ? institution.authorizedEntityCodes(req.installationId()) : java.util.List.<String>of();
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new VerifierEntitiesResponse(codes));
     }
 
     @PostMapping("/status")

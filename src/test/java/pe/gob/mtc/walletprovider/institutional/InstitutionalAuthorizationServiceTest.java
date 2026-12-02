@@ -46,6 +46,17 @@ class InstitutionalAuthorizationServiceTest {
         jdbc.update("INSERT INTO wallet_provider.wp_verifier_installation VALUES (?, ?, 'ACTIVE')", grantId, installationId);
     }
 
+    @Test void listsOnlyCurrentEntitiesForInstallation() {
+        assertEquals(java.util.List.of("PNP"), service.authorizedEntityCodes(installationId));
+        assertTrue(service.authorizedEntityCodes(UUID.randomUUID().toString()).isEmpty());
+        jdbc.update("UPDATE wallet_provider.wp_verifier_installation SET status='REVOKED'");
+        assertTrue(service.authorizedEntityCodes(installationId).isEmpty());
+    }
+    @Test void discoveryDatabaseFailureIsNotAValidList() {
+        jdbc.execute("DROP TABLE wallet_provider.wp_verifier_installation");
+        assertThrows(IllegalStateException.class, () -> service.authorizedEntityCodes(installationId));
+    }
+
     private void deny() {
         assertEquals(InstitutionalAuthorizationService.Decision.DENY,
             service.checkVerifiedInstallation(installationId, "PNP"));

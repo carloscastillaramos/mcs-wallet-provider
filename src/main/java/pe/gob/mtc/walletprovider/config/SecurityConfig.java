@@ -58,6 +58,10 @@ public class SecurityConfig {
     private boolean verifierM2mEnabled;
     @Value("${wallet-provider.verifier-m2m.client-ids:}")
     private String verifierM2mClientIds;
+    @Value("${mtc.verifier.recheck.enabled:false}")
+    private boolean verifierRecheckEnabled;
+    @Value("${mtc.verifier.recheck.client-ids:}")
+    private String verifierRecheckClients;
     @Value("${wallet-provider.portal.enabled:false}")
     private boolean portalEnabled;
     @Value("${wallet-provider.portal.origins:}")
@@ -109,16 +113,20 @@ public class SecurityConfig {
                     "/api/v1/internal/identity/mimoto/start",
                     "/api/v1/internal/identity/mimoto/status",
                     "/api/v1/internal/identity/mimoto/verifier-eligible",
+                    "/api/v1/internal/identity/mimoto/verifier-entities",
                     "/api/v1/internal/identity/mimoto/verify-binding",
                     "/api/v1/internal/identity/mimoto/complete")
                     .access(mimotoIdentityM2m())
                 // Separate Cognito scope and app-client from MiMoto and human operators.
                 .requestMatchers(HttpMethod.POST,
-                    "/api/v1/internal/identity/certify/authorize-issuance")
+                    "/api/v1/internal/identity/certify/authorize-issuance",
+                    "/api/v1/internal/identity/certify/consume-institutional-sdjwt")
                     .access(certifyIssuanceM2m())
                 .requestMatchers(HttpMethod.POST,
                     "/api/v1/internal/verifier/challenge", "/api/v1/internal/verifier/authorize")
                     .access(verifierM2m())
+                .requestMatchers(HttpMethod.POST, "/api/v1/internal/verifier/recheck")
+                    .access(verifierRecheckM2m())
                 // MTC-only operator portal: independent client and scopes; no external entity access.
                 .requestMatchers("/api/v1/mtc/portal/**")
                     .access(portalAccess())
@@ -204,6 +212,24 @@ public class SecurityConfig {
         };
     }
 
+    private AuthorizationManager<RequestAuthorizationContext> verifierRecheckM2m() {
+        final Set<String> allowed = parseClientIds(verifierRecheckClients);
+        return (authentication, context) -> {
+            if (!identityEnabled || !verifierM2mEnabled || !verifierRecheckEnabled || !cognitoEnabled || allowed.isEmpty()
+                || !java.util.Collections.disjoint(allowed, parseClientIds(verifierM2mClientIds))
+                || !java.util.Collections.disjoint(allowed, parseClientIds(portalClientIds))
+                || !java.util.Collections.disjoint(allowed, parseClientIds(certifyM2mClientIds))
+                || !java.util.Collections.disjoint(allowed, parseClientIds(mimotoM2mClientIds))
+                || !java.util.Collections.disjoint(allowed, parseClientIds(trustClientIds))
+                || !java.util.Collections.disjoint(allowed, parseClientIds(adminClientIds))) return new AuthorizationDecision(false);
+            Authentication principal = authentication.get();
+            if (!(principal instanceof JwtAuthenticationToken jwt) || !principal.isAuthenticated()) return new AuthorizationDecision(false);
+            return new AuthorizationDecision("access".equals(jwt.getToken().getClaimAsString("token_use"))
+                && allowed.contains(jwt.getToken().getClaimAsString("client_id"))
+                && principal.getAuthorities().stream().anyMatch(a -> "SCOPE_wallet.verifier.recheck".equals(a.getAuthority())));
+        };
+    }
+
     private AuthorizationManager<RequestAuthorizationContext> portalAccess() {
         final Set<String> allowed = parseClientIds(portalClientIds);
         return (authentication, context) -> {
@@ -237,7 +263,7 @@ public class SecurityConfig {
                 if (fullScope.startsWith(SCOPE_PREFIX)) {
                     String suffix = fullScope.substring(SCOPE_PREFIX.length());
                     // Map only recognized MTC scopes, not arbitrary Cognito scopes.
-                    if (Set.of("wallet.trust.read", "wallet.admin", "wallet.identity.mimoto", "wallet.issuance.certify", "wallet.portal", "wallet.verifier.authorize").contains(suffix)) {
+                    if (Set.of("wallet.trust.read", "wallet.admin", "wallet.identity.mimoto", "wallet.issuance.certify", "wallet.portal", "wallet.verifier.authorize", "wallet.verifier.recheck").contains(suffix)) {
                         result.add(new SimpleGrantedAuthority("SCOPE_" + suffix));
                     }
                 }

@@ -78,6 +78,13 @@ Integración mediante clave P-256 dedicada, OAuth2 client_credentials, outbox Po
 
 ## Configuración para Infraestructura — diferencial MTC (17/11/2026)
 
+**RC127 — arranque privado AWS QA.** Flyway V11 está validada en PostgreSQL descartable con consumo HTTP real (3 consumos, 11 rechazos); aplicar solo pendientes de versión QA aprobada, con respaldo y plan de recuperación. La migración puede ejecutarse al arrancar aunque RC121 esté OFF. Mantener `MTC_RC121_INSTITUTIONAL_SDJWT_ENABLED=false` hasta aprobación QA. Para activar QA: `mtc-rc121-qa`, `MTC_RC121_INSTITUTIONAL_APP_ID` exacto de APK institucional, flags `WALLET_COGNITO_ENABLED`, `WALLET_IDENTITY_ENABLED`, `WALLET_IDENTITY_MIMOTO_M2M_ENABLED`, `WALLET_IDENTITY_CERTIFY_M2M_ENABLED`, `WALLET_IDENTITY_CREDENTIAL_BINDING_ENABLED`, `WALLET_IDENTITY_KEY_ATTESTATION_REQUIRED` y `WALLET_CERTIFY_CREDENTIAL_REVOCATION_ENABLED` en true, con configuración completa real y M2M separados. Validar Play Integrity real, certificados, persistencia de claves y coincidencia con Mimoto/Certify. No introducir un cliente ficticio ni reutilizar secretos LAB. Sin nuevas tablas, columnas ni variables RC127. Ver runbook transversal.
+
+### RC125 — prueba HTTP de consumo V11 (solo laboratorio)
+
+No hay nuevas migraciones, columnas ni variables AWS. V11 existente sigue siendo candidata. El runner crea PostgreSQL descartable con puerto loopback aleatorio; Flyway aplica V1–V11 desde las fuentes en un contexto de prueba, se ejecuta el controlador RC121 real con SecurityConfig y transacciones reales. El decodificador JWT usa una clave RSA efímera de prueba, no Cognito real; los registros de titular/instalación/clave son exclusivamente sintéticos y no evidencian acreditación o atestación real. No se activa `mtc-rc121-qa` en servicios LAB existentes ni en AWS. No utilizar el JAR de test ni su configuración como despliegue.
+
+
 **Alcance:** solo indicar acciones de configuración que cambian frente al despliegue anterior. **No pedir a Infraestructura que vuelva a configurar variables ya operativas y sin cambios.** Esta sección es documentación de fuentes del 17/11/2026, no una comparación certificada contra el commit efectivamente desplegado; completar esa comparación usando Git antes de poner la etiqueta definitiva «nueva» o «modificada» en los servicios existentes.
 
 **Clasificación:** `EXISTENTE` = conocida del despliegue previo (sin acción salvo variación real); `NUEVA MTC` = incorporada funcionalmente en la implementación reciente, pendiente de contrastar con el último commit desplegado; `CAMBIO DE USO` = misma variable o configuración pero distinta forma de suministrarla; `NUEVA INSTALACIÓN` = toda variable del microservicio nuevo. No confundir parámetros de construcción Docker con variables de ejecución.
@@ -135,6 +142,61 @@ Integración mediante clave P-256 dedicada, OAuth2 client_credentials, outbox Po
 **Verificación histórica antes de la entrega:** ejecutar `git diff <commit-actualmente-desplegado> HEAD -- .` dentro de este repositorio, revisar cambios de `application.*`, Dockerfile, Helm, `*.env` y referencias de variables en el código. Marcar como `EXISTENTE` cualquier nombre que ya estuviera operativo y no haya cambiado su interpretación.
 
 ---
+
+### Inventario para Infraestructura — 01/12/2026, revisión RC121.1
+
+#### RC122 — migración V11 (candidato, no ejecutar en PRD todavía)
+
+La migración [V11](src/main/resources/db/migration/V11__institutional_issuance_consumption.sql) sustituye el DDL borrador RC121; **no ejecutar ambos**. Crea `wallet_provider.wp_institutional_issuance_consumption` con los siete campos RC121 y `authorization_token_sha256 BYTEA NOT NULL UNIQUE CHECK(octet_length(...)=32)`. No altera tablas V1–V10. Aplica mediante Flyway al arrancar la versión RC122 autorizada (aunque el flag funcional esté apagado); verificar ausencia de tabla RC121 manual y V1–V10 correctas, no usar `repair`, `baseline` ni crear objetos a mano. Si el borrador se aplicó antes, detener y conciliar explícitamente con DBA. El consumo nuevo exige instalación exacta autenticada por Mimoto, atestación hardware ANDROID_TEE/STRONGBOX, huella de token única además de grant/binding/nonce. No hay nuevas variables Provider; se mantienen los flags apagados y la configuración M2M existente. La migración es candidata hasta comprobar la cadena en PostgreSQL descartable y homologar la retención (FK restrictivas). No desplegar RC122 en AWS aún.
+
+
+**No es una autorización de despliegue de RC121 en producción.** Este inventario deriva de las fuentes RC121, no de una inspección del EKS/DB de AWS. Comparar la imagen/commit y el esquema efectivamente desplegados con el candidato autorizado. Mantener los secretos y configuraciones existentes; no reinicializar bases ni ejecutar DDL de laboratorio. Aplicar únicamente migraciones pendientes de la versión aprobada, con respaldo, revisión DBA y aceptación previa en QA.
+
+#### PostgreSQL: inventario de migraciones existentes y pendientes
+
+El esquema `wallet_provider` y su `flyway_schema_history` se mantienen. Las migraciones versionadas están en [src/main/resources/db/migration](src/main/resources/db/migration). Aplicar únicamente las faltantes de la versión aprobada, en orden, vía Flyway (Job DBA si `SPRING_FLYWAY_ENABLED=false` en pod); no editar checksums ni crear manualmente las mismas tablas/columnas que Flyway debe crear.
+
+| Versión | Objetos o cambios principales |
+|---|---|
+| V1 | `wp_challenge`, `wp_installation`, `wp_audit` |
+| V2 | `wp_diagnostics_key`, `wp_diagnostics_outbox` |
+| V3 | `wp_holder`, `wp_identity_session`, `wp_installation_holder`, `wp_entity`, `wp_mtc_operator` |
+| V4 | `wp_verifier_grant`, `wp_verifier_installation`, `wp_import_batch`, `wp_import_row`, `wp_admin_audit` |
+| V5 | `wp_credential_key_binding` |
+| V6 | `wp_verifier_challenge` |
+| V7 | `wp_mtc_operator_role`, `wp_mtc_work_request`; `wp_import_batch.decided_by`, `decided_at`, `decision_reason` y ajuste CHECK de status |
+| V8 | `auth_generation` en `wp_installation`, `wp_installation_holder`, `wp_holder`, `wp_identity_session`, `wp_verifier_installation`, `wp_verifier_grant`, `wp_entity`; secuencia y triggers según script |
+| V9 | `wp_verifier_challenge.auth_epoch` y restricciones según script |
+| V10 | `wp_certify_revocation_outbox`; carga inicial de instalaciones revocadas, índice parcial. Coordinar con Certify lifecycle antes de habilitar worker. |
+| RC121 QA (borrador sustituido por RC122 V11) | `wp_institutional_issuance_consumption`; [DDL candidato](docs/sql/RC121_INSTITUTIONAL_ISSUANCE_CONSUMPTION_QA.sql). **No ejecutar: sustituido por V11 candidata RC122.** No agrega columnas a tablas anteriores. |
+
+Campos originales del borrador RC121, a los que V11 añade `authorization_token_sha256` según el diferencial RC122: `grant_id uuid` PK; `binding_id uuid` único FK a `wp_credential_key_binding`; `installation_id varchar(36)` FK a `wp_installation`; `issuer_nonce_sha256 bytea` único (32 bytes); `context_sha256 bytea` (32 bytes); `grant_expires_at timestamptz`; `consumed_at timestamptz` (default CURRENT_TIMESTAMP). El DDL contiene las restricciones exactas; no crear a mano ni almacenar DNI/nonce en claro. V11 candidata pendiente de aceptación.
+
+Consulta DBA de solo lectura:
+
+```sql
+SELECT to_regclass('wallet_provider.flyway_schema_history') AS flyway_history;
+SELECT table_name, column_name, data_type, is_nullable
+FROM information_schema.columns WHERE table_schema='wallet_provider'
+ORDER BY table_name, ordinal_position;
+-- Solo si la primera consulta confirma que existe:
+SELECT installed_rank, version, description, checksum, success
+FROM wallet_provider.flyway_schema_history ORDER BY installed_rank;
+```
+
+#### Variables de ejecución RC121 y ciclo de vida
+
+| Variable | Estado/valor |
+|---|---|
+| `MTC_RC121_INSTITUTIONAL_SDJWT_ENABLED` | Nueva RC121, ausente o `false`. |
+| `MTC_RC121_INSTITUTIONAL_APP_ID` | Nueva RC121, vacío hasta aprobar QA; identificador exacto de aplicación Android institucional, no de LAB. |
+| `SPRING_PROFILES_ACTIVE` | No añadir `mtc-rc121-qa` hasta aprobación de aceptación. Mantener perfil operativo. |
+| `WALLET_CERTIFY_CREDENTIAL_REVOCATION_ENABLED` | Anterior a RC121; default false. Obligatorio al habilitar nueva emisión; no activar hasta V10, Certify lifecycle, red y clientes autorizados. |
+| `WALLET_CERTIFY_REVOCATION_TOKEN_URL`, `WALLET_CERTIFY_REVOCATION_URL` | URLs HTTPS de Cognito y endpoint de revocación de instalación en Certify. |
+| `WALLET_CERTIFY_REVOCATION_CLIENT_ID`, `WALLET_CERTIFY_REVOCATION_CLIENT_SECRET` | Cliente dedicado a `mtc-inji-certify/credential.device.revoke`; Secret solo por gestor institucional. |
+| `WALLET_CERTIFY_REVOCATION_INTERVAL_MS` | Default 5000. |
+
+Se reutiliza el M2M existente `WALLET_IDENTITY_CERTIFY_M2M_ENABLED`, `WALLET_IDENTITY_CERTIFY_M2M_CLIENT_IDS` y `mtc-wallet-provider/wallet.issuance.certify`; el nuevo endpoint de consumo exige esos controles. Mantener las claves DNI HMAC/AES y claves de atestación persistentes. No crear nuevos clientes ni habilitar funciones no homologadas solo para satisfacer placeholders. RC121 requiere evidencia de concurrencia y vinculación del token antes de desplegarse.
 
 ## Amazon Cognito — instrucciones de aprovisionamiento QA y PRD (23/11/2026)
 
