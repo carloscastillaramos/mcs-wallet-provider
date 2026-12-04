@@ -1,0 +1,18 @@
+{
+  "component": "mcs-wallet-provider",
+  "release": "RC149",
+  "version": "0.4.0",
+  "source_commit": "544d8e385fac4ef2aa61d53b871c6c6d06a6a102",
+  "path": "target/mcs-wallet-provider.jar",
+  "sha256": "846d0e8dec3f2e75fbfa69e26367508b3a91fbbdb9f5a4fe155908b05d1760ae",
+  "bytes": 101519700,
+  "identity": {
+    "component": "mcs-wallet-provider",
+    "status": "COMMITTED",
+    "version": "0.4.0",
+    "release": "RC149",
+    "revision": "544d8e385fac4ef2aa61d53b871c6c6d06a6a102",
+    "builtAt": "2026-12-04T21:46:06Z"
+  },
+  "delivery": "OUTSIDE_GIT"
+}

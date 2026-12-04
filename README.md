@@ -765,6 +765,61 @@ ni se conectan recursos. Mantener homologación E2E pendiente y producción
 [Entrega 03.26](docs/MTC_ENTREGA03_26_INVENTARIO_FLAGS_QA.md).
 
 
+## RC140 — diferencial de Gobernanza para Infraestructura
+
+**RC139 — candidato administrativo, no promover sin autorización.** Flyway V13 `src/main/resources/db/migration/V13__governance_request_policy_review.sql` crea dos tablas, sin alterar V1–V12. La validación usa exclusivamente PostgreSQL desechable. No ejecutar manualmente sobre LAB principal/QA/PRD.
+
+| `wallet_provider.wp_governance_request_policy` | Tipo / restricciones |
+|---|---|
+| id | uuid, PK, NOT NULL |
+| issuer | varchar(255), NOT NULL, FK compuesta con perfil/versión |
+| entity_id | uuid, NOT NULL, FK wp_entity(id) RESTRICT |
+| variant | varchar(16), NOT NULL, CHECK seis variantes |
+| purpose | varchar(40), NOT NULL, CHECK CONTROL_VIAL o TRAMITE_ADMINISTRATIVO (candidatas) |
+| profile_id | varchar(80), NOT NULL, CHECK correspondencia variante/perfil |
+| draft_version | bigint, NOT NULL, CHECK >0; FK (issuer,profile_id,draft_version) a wp_governance_draft_version RESTRICT |
+| fields | jsonb, NOT NULL, objeto <=8000 bytes representación SQL |
+| reason | varchar(300), NOT NULL, CHECK motivo recortado 10–300 |
+| created_by | uuid, NOT NULL, FK wp_mtc_operator RESTRICT |
+| created_at | timestamptz, NOT NULL, DEFAULT CURRENT_TIMESTAMP |
+
+Índice `(issuer,created_at DESC,id)`. Propuestas insert-only en API. No hay modificación ni borrado. Variantes A/B mDL comparten catálogo pero son propuestas independientes.
+
+| `wallet_provider.wp_governance_policy_review` | Tipo / restricciones |
+|---|---|
+| policy_id | uuid, PK, NOT NULL, FK a propuesta RESTRICT |
+| decision | varchar(32), NOT NULL, CHECK APPROVED_NOT_PUBLISHED o REJECTED |
+| reason | varchar(300), NOT NULL, CHECK motivo recortado 10–300 |
+| decided_by | uuid, NOT NULL, FK wp_mtc_operator RESTRICT |
+| decided_at | timestamptz, NOT NULL, DEFAULT CURRENT_TIMESTAMP |
+
+Sin otros defaults. La aplicación impide autoaprobación y exige SUPER_ADMIN para decidir. Un solo evento de decisión por propuesta; nueva propuesta para nueva revisión. El bloqueo transaccional advisory por emisor/perfil serializa las escrituras de catálogo y comprobación de versión. El estado aprobado **no es una política efectiva**, no concede autorización y no modifica Certify/Verify. La API reutiliza `wallet-provider.portal.enabled`, autenticación y scope actuales. No hay nuevas variables, clientes, endpoints externos, recursos AWS ni permisos de BD entre servicios. Indicadores locales de Provider; emisión y verificación `NOT_CONNECTED`. SUPER_ADMIN ve agregados de instalaciones y outbox del entorno; GOVERNANCE_ADMIN sólo agregados de gobernanza por emisor. No incluyen datos personales ni distinguen población LAB de institucional; no usar como KPI institucional. Consultar `SELECT version,success FROM wallet_provider.flyway_schema_history WHERE version='13';` tras despliegue autorizado; comprobar ambas tablas y sus CHECK/FK/PK en information_schema y pg_constraint. Respaldo previo a promoción, no eliminar tablas para rollback. RC127 congelado.
+
+**RC138 — candidato de gobernanza, no desplegar todavía.** Nueva migración **V12** `src/main/resources/db/migration/V12__governance_draft_versions.sql`. Flyway aplica V12 una sola vez cuando se despliegue esta versión; RC127 permanece congelado y V1–V11 no cambian. El entorno de prueba RC138 utiliza únicamente PostgreSQL desechable. No ejecutar manualmente V12 sobre QA/PRD ni habilitar el candidato sin aprobación de publicación del software.
+
+Cambios en `wallet_provider`: se amplían `wp_mtc_operator_role.role` (varchar(40), NOT NULL, PK con operator_id) y `wp_mtc_operator.role` (varchar(32), NOT NULL, legado) mediante CHECK para admitir `GOVERNANCE_ADMIN`. No cambia el tipo, longitud, valor por defecto ni registros existentes. La columna legada se asigna a SUPER_ADMIN, MESA_DE_PARTES o GOVERNANCE_ADMIN según roles efectivos; la autorización usa exclusivamente las filas de `wp_mtc_operator_role`. No se conceden roles automáticamente.
+
+| Tabla `wp_governance_draft_version` — columna | Tipo | Nulabilidad/default/restricciones |
+|---|---|---|
+| issuer | varchar(255) | NOT NULL; PK compuesta; emisor de operador autenticado |
+| profile_id | varchar(80) | NOT NULL; PK compuesta; CHECK cinco IDs de RC138 |
+| version | bigint | NOT NULL; PK compuesta; CHECK >0; control de concurrencia |
+| rules | jsonb | NOT NULL; objeto, máximo 16000 bytes de representación SQL; sin datos de titulares |
+| reason | varchar(300) | NOT NULL; CHECK texto recortado 10–300 caracteres; sin datos personales |
+| created_by | uuid | NOT NULL; FK `wp_mtc_operator(id)` ON DELETE RESTRICT |
+| created_at | timestamptz | NOT NULL; DEFAULT CURRENT_TIMESTAMP |
+
+PK `(issuer,profile_id,version)`; índice implícito PK. Historial por emisor y perfil; solo INSERT y SELECT en API; no se crean endpoints UPDATE/DELETE/publicación. No confundir inmutabilidad de la API con una restricción contra administradores SQL. No hay nuevos Secrets, ConfigMaps, clientes Cognito, scopes, hosts, flags ni recursos AWS. Se reutiliza el portal existente y el scope `wallet.portal`. Las rutas nuevas requieren `MTC_PORTAL_ENABLED=true` y validación existente de JWT y roles BD; si el portal está deshabilitado no existen los controladores. Solo SUPER_ADMIN puede asignar el rol. Revisar el impacto de V12 incluso si el portal está OFF: Flyway ejecuta la migración al inicio. Respaldo de esquema/datos y plan de recuperación antes de una eventual promoción; no eliminar V12 ni roles/versiones para intentar rollback. La compatibilidad de binarios antiguos con el rol nuevo debe evaluarse antes de rollback.
+
+Comprobación de solo lectura tras un eventual despliegue aprobado: `SELECT version,success FROM wallet_provider.flyway_schema_history WHERE version='12';`; consultar `information_schema.columns` para `wallet_provider.wp_governance_draft_version` y `pg_constraint` para las tres tablas. Verificar V12 exitosa, CHECK y PK/FK, sin asignación automática de rol. No ejecutar en AWS como parte de esta RC. Certify conserva `credential_config` como configuración efectiva; Verify conserva sus políticas de presentación. RC138 no publica, homologa ni cambia estos componentes.
+
+
+**RC140 — candidato selectivo para AWS QA, no publicado.** Esta seccion prevalece sobre referencias historicas a otras RC. Base exacta de Provider `aa9e9954750d5c15faafa51d8a42fee595f97862`; solo cambios administrativos RC138/139, pruebas y documentacion RC140. No incluir cambios de autorizacion sintetica RC135 ni modificar `db/lab`. La version del POM sigue 0.4.0; distinguir imagen por SHA del futuro commit, no por etiqueta mutable.
+
+V12 y V13: aplicar por Flyway solo pendientes, previo respaldo, validacion de checksums V1–V11 y ventana autorizada; si Flyway esta deshabilitado, Job DBA autorizado con misma ubicacion `classpath:db/migration`. `SELECT version,description,success FROM wallet_provider.flyway_schema_history ORDER BY installed_rank;` es solo lectura. Confirmar V12/13 y las tres tablas del diccionario anterior; no asignar GOVERNANCE_ADMIN automaticamente. No ejecutar SQL de LAB ni scripts de prueba en QA. Si hay rollback, cerrar trafico portal y valorar compatibilidad Flyway y roles con el binario anterior; no borrar V12/V13 ni roles o registros para forzar arranque. Usar recuperacion aprobada desde backup o correccion hacia adelante.
+
+Sin nuevas variables, secretos ni clientes para el diferencial de gobernanza. Reutilizar Cognito institucional QA (issuer, cliente SPA publico, scope `mtc-wallet-provider/wallet.portal`, origen HTTPS CORS), `WALLET_COGNITO_ENABLED`, `WALLET_COGNITO_ISSUER_URI`, `MTC_PORTAL_ENABLED`, `MTC_PORTAL_COGNITO_CLIENT_IDS`, `MTC_PORTAL_ALLOWED_ORIGINS` y configuracion previa de identidad/BD. No copiar valores LAB. Mantener perfiles y flags LAB ausentes/false; no habilitar RC121 institucional por esta promocion; requiere preflight RC127 independiente. Mantener las otras referencias RC127 y su FEE binario original. Portal y Provider V13 se promocionan conjuntamente tras aprobacion Git y validacion QA. E2E Cognito/Playwright y homologacion institucional no acreditados por el preparador.
+
 #### RC129 — contrato candidato mDL/mDOC (desarrollo local)
 
 Sin DDL, cambios de columnas, flags, Secrets ni recursos AWS nuevos. No activar rutas mDOC institucionales. Se conserva RC127 para el primer QA. RC129 introduce contratos sin ruta activa; el consumo V11 existente es una frontera propuesta, no una nueva aceptación HTTP/PostgreSQL. Ver `scripts/docs/RC129_OPERACION.md`.
@@ -804,10 +859,14 @@ Verificar `MTC_BUILD_IDENTITY` cuando corresponda, estado COMMITTED, versión, r
 
 Mantener `MTC_RC149_MDOC_AUTHORIZATION_ENABLED=false`. Preservar los archivos de prueba de actualización RC140, las migraciones V12/V13 y sus checksums. V14 es una migración nueva respecto de RC140: su aplicación requiere autorización, respaldo y revisión de las consultas del diccionario anterior. Flyway la ejecutaría al arrancar la versión nueva; no desplegar hasta aprobarla. El Dockerfile actual consume `target/mcs-wallet-provider.jar` precompilado; verificar que no recompila ni sustituye el JAR estampado.
 
-### Infraestructura — antecedente RC140
+### Infraestructura — RC149: entrega de ejecutable fuera de Git
 
-Se conserva el [README publicado de RC140](docs/RC140_PUBLISHED_README.md) como antecedente; revisar las diferencias antes de autorizar el despliegue de RC149. No aplicar instrucciones históricas QA como configuración AWS.
+`release/rc149` contiene fuentes, no los JAR ejecutables de esta entrega. Versión `0.4.0`. Obtener el binario aprobado por canal institucional de artefactos o compilarlo desde checkout limpio de la revisión autorizada con JDK 21 y Maven, usando el wrapper de identidad. El JAR precompilado fuera de Git identifica el commit de fuentes `544d8e385fac4ef2aa61d53b871c6c6d06a6a102`, ancestro de la revisión documental final; no es el SHA del commit documental. Los cambios posteriores a esa compilación son exclusivamente de documentación. No usar un JAR de otra revisión funcional. Verificar SHA-256 y tamaño en `docs/RC149_ARTIFACT.json`; el archivo no contiene el binario. Si se recompila el commit final, generar un nuevo manifiesto y verificar su identidad y hash (pueden diferir).
 
-### Infraestructura — RC149: JAR versionado en Git
+Ruta local requerida: `target/mcs-wallet-provider.jar`. Contexto raíz, Dockerfile existente; exige JAR local en target. No descargar el JAR desde Git ni usar LFS. No incluir target completo. Para compilar en CI, definir `APPROVED_COMMIT` como SHA del checkout aprobado (no es una variable de runtime):
 
-Rama `release/rc149` (publicación y despliegue sujetos a autorización independiente). JAR ejecutable: `target/mcs-wallet-provider.jar`. Versión declarada: `0.4.0`. Usar el artefacto exacto del commit de distribución; verificar tamaño y SHA-256 según `docs/RC149_ARTIFACT.json`. `revision`/`MTC_BUILD_IDENTITY` identifica el commit de fuentes padre del commit de distribución, no el SHA del commit que contiene el propio binario. No recompilar ni sustituir el JAR durante la construcción de la imagen; no incluir `target/` completo. El manifiesto relaciona el SHA del código y el digest del artefacto. No hay nuevas variables de runtime para esta entrega de binarios. Mantener desactivados los flags mDL no homologados. No hay AWS QA.
+```bash
+python3 tools/mtc_build.py --release RC149 --expected-revision "$APPROVED_COMMIT" --artifact "target/mcs-wallet-provider.jar" -- mvn -B -DskipTests package
+```
+
+Mantener los prerrequisitos, perfiles, flags y controles de producción anteriores; esta corrección no autoriza despliegue ni habilitación mDL.
