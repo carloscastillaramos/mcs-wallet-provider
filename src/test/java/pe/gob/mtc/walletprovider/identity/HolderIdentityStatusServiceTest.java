@@ -51,7 +51,7 @@ class HolderIdentityStatusServiceTest {
     @Test void revokedInstallationCannotUnlockEvenWithAccreditedHolder() throws Exception {
         stub("REVOKED", "ACTIVE", "COMPLETED", "HOLDER_ENROLLMENT", true, true, false);
         var status = service.get(INSTALLATION, THUMB);
-        assertEquals(HolderIdentityStatusService.State.INSTALLATION_INACTIVE, status.state());
+        assertEquals(HolderIdentityStatusService.State.DEVICE_REVOKED, status.state());
         assertFalse(status.walletAccessAllowed());
     }
 

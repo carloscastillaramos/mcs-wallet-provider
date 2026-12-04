@@ -17,7 +17,8 @@ class IdentityAccreditationServiceTest {
         java.util.Arrays.fill(b, (byte) 24);
         return new IdentityAccreditationService(jdbc, new HolderIdentityCrypto(
             Base64.getEncoder().encodeToString(a), Base64.getEncoder().encodeToString(b), 1),
-            verifier, Clock.fixed(Instant.parse("2026-11-24T20:00:00Z"), java.time.ZoneOffset.UTC));
+            verifier, Clock.fixed(Instant.parse("2026-11-24T20:00:00Z"), java.time.ZoneOffset.UTC),
+            mock(pe.gob.mtc.walletprovider.service.EnrollmentService.class));
     }
 
     @Test void deniesUnprovenOrMalformedIdentityBeforeDatabaseAccess() {

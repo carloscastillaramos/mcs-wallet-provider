@@ -1,6 +1,7 @@
 package pe.gob.mtc.walletprovider.identity;
 
 import org.springframework.jdbc.core.JdbcTemplate;
+import pe.gob.mtc.walletprovider.service.EnrollmentService;
 import org.springframework.transaction.annotation.Transactional;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -29,14 +30,16 @@ public class IdentityAccreditationService {
     private final HolderIdentityCrypto crypto;
     private final TrustedReniecEvidenceVerifier verifier;
     private final Clock clock;
+    private final EnrollmentService enrollment;
     private final SecureRandom random = new SecureRandom();
 
     public IdentityAccreditationService(JdbcTemplate jdbc, HolderIdentityCrypto crypto,
-                                        TrustedReniecEvidenceVerifier verifier, Clock clock) {
+                                        TrustedReniecEvidenceVerifier verifier, Clock clock, EnrollmentService enrollment) {
         this.jdbc = Objects.requireNonNull(jdbc);
         this.crypto = Objects.requireNonNull(crypto);
         this.verifier = Objects.requireNonNull(verifier);
         this.clock = Objects.requireNonNull(clock);
+        this.enrollment = Objects.requireNonNull(enrollment);
     }
 
     public record Started(UUID sessionId, String nonce, Instant expiresAt) { }
@@ -115,6 +118,21 @@ public class IdentityAccreditationService {
             "SET status = 'COMPLETED', consumed_at = ?, evidence_digest = ?, external_ref = ? " +
             "WHERE id = ? AND status = 'PENDING'", at, digest(evidence), identity.externalReference(), sessionId);
         if (completed != 1) throw new SecurityException("Identity replay rejected");
+        // The holder row is locked above, including on concurrent first accreditation.
+        // Every previously linked active installation belongs to this exact holder.
+        // Reuse the full transactional revocation (permissions, audit, Diagnostics,
+        // Certify outbox); no HTTP or independent transaction before commit.
+        List<String> previous = jdbc.query("SELECT i.id FROM wallet_provider.wp_installation i " +
+            "JOIN wallet_provider.wp_installation_holder h ON h.installation_id = i.id " +
+            "WHERE h.holder_id = ? AND i.id <> ? AND i.status = 'ACTIVE' ORDER BY i.id FOR UPDATE OF i",
+            (rs, n) -> rs.getString(1), holderId, installationId);
+        for (String oldInstallation : previous) {
+            enrollment.revoke(oldInstallation, "Sustitución por nuevo enrolamiento acreditado");
+            jdbc.update("INSERT INTO wallet_provider.wp_audit " +
+                "(id, installation_id, action, result, correlation_id, created_at) " +
+                "VALUES (?, ?, 'DEVICE_REPLACED', 'ACCEPTED', ?, CURRENT_TIMESTAMP)",
+                UUID.randomUUID().toString(), oldInstallation, installationId);
+        }
         jdbc.update("INSERT INTO wallet_provider.wp_installation_holder " +
             "(installation_id, holder_id, identity_session_id, verified_at, status) " +
             "VALUES (?, ?, ?, ?, 'ACTIVE')", installationId, holderId, sessionId, at);

@@ -12,7 +12,7 @@ final class LabAuthorizationContext {
     static final String AUD="urn:mtc:lab:rc94:certify-diagnostic";
     static final String ISSUE_PURPOSE="SYNTHETIC_LAB_ISSUANCE_ONLY";
     static final String ISSUE_AUD="urn:mtc:lab:rc96:certify-issuance";
-    static boolean issuanceScope(String s){return "mtc-lab-rc87-sdjwt-scope".equals(s)||"mtc-lab-rc87-mdoc-scope".equals(s);}
+    static boolean issuanceScope(String s){return "mtc-lab-rc87-sdjwt-scope".equals(s)||"mtc-lab-rc87-mdoc-scope".equals(s)||MtcRc135LabOperations.find(s)!=null;}
     static Path issuancePermit(Path diagnostic){return diagnostic.resolveSibling("credential-issuance-run");}
     static final String ISS="mtc-local-lab-v070";
     static boolean secret(String value){return value!=null&&value.matches("[a-f0-9]{64}");}

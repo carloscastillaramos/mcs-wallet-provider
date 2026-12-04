@@ -5,6 +5,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
+import pe.gob.mtc.walletprovider.service.EnrollmentService;
 import java.time.Clock;
 import java.nio.file.Path;
 
@@ -28,7 +29,8 @@ public class IdentityAccreditationConfig {
 
     @Bean
     IdentityAccreditationService identityAccreditationService(
-        JdbcTemplate jdbc, HolderIdentityCrypto crypto, TrustedReniecEvidenceVerifier verifier) {
-        return new IdentityAccreditationService(jdbc, crypto, verifier, Clock.systemUTC());
+        JdbcTemplate jdbc, HolderIdentityCrypto crypto, TrustedReniecEvidenceVerifier verifier,
+        EnrollmentService enrollment) {
+        return new IdentityAccreditationService(jdbc, crypto, verifier, Clock.systemUTC(), enrollment);
     }
 }

@@ -98,6 +98,8 @@ public class SecurityConfig {
             .authorizeHttpRequests(a -> a
                 .requestMatchers("/actuator/health/**", "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html", "/api/v1/.well-known/jwks.json").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/v1/enrollments/challenge", "/api/v1/enrollments/android", "/api/v1/enrollments/ios").permitAll()
+                // No bearer issued: one-time purpose-bound hardware proof checked in HolderStatusProofService.
+                .requestMatchers(HttpMethod.POST, "/api/v1/holder-status/challenge", "/api/v1/holder-status/check").permitAll()
                 // Public binding still requires its two independent cryptographic proofs and one-time challenge.
                 .requestMatchers(HttpMethod.POST, "/api/v1/installations/*/diagnostics-keys").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/v1/installations/*/trust")
@@ -120,7 +122,8 @@ public class SecurityConfig {
                 // Separate Cognito scope and app-client from MiMoto and human operators.
                 .requestMatchers(HttpMethod.POST,
                     "/api/v1/internal/identity/certify/authorize-issuance",
-                    "/api/v1/internal/identity/certify/consume-institutional-sdjwt")
+                    "/api/v1/internal/identity/certify/consume-institutional-sdjwt",
+                    "/api/v1/internal/identity/certify/consume-institutional-mdoc")
                     .access(certifyIssuanceM2m())
                 .requestMatchers(HttpMethod.POST,
                     "/api/v1/internal/verifier/challenge", "/api/v1/internal/verifier/authorize")

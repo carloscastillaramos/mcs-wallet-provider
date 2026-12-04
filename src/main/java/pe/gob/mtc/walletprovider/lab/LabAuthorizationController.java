@@ -76,13 +76,13 @@ public final class LabAuthorizationController {
     // authorization. Neither the phone nor the HTTP body can choose an epoch.
     private String issuanceEpoch(String runId,String scope){
         Path epochFile=permit.resolveSibling("credential-renewal-epoch");
-        if(!Files.exists(epochFile,LinkOption.NOFOLLOW_LINKS))return renewalEnabled?null:"initial";
+        if(!Files.exists(epochFile,LinkOption.NOFOLLOW_LINKS))return renewalEnabled||MtcRc135LabOperations.find(scope)!=null?null:"initial";
         if(!renewalEnabled||!issuanceScope(scope))return null;
         try{
             if(!Files.isRegularFile(epochFile,LinkOption.NOFOLLOW_LINKS)||Files.size(epochFile)!=36)return null;
             String epoch=Files.readString(epochFile);
             Path marker=permit.resolveSibling(scope.endsWith("sdjwt-scope")?"credential-renewal-sdjwt":"credential-renewal-mdoc");
-            return run(epoch)&&active(epochFile,epoch)&&active(marker,runId)&&active(issuancePermit(permit),runId)?epoch:null;
+            return run(epoch)&&active(epochFile,epoch)&&active(marker,runId)&&active(issuancePermit(permit),runId)&&(MtcRc135LabOperations.find(scope)==null?MtcRc135LabOperations.noCampaign(permit):MtcRc135LabOperations.active(permit,runId,scope))?epoch:null;
         }catch(Exception e){return null;}
     }
     @PostMapping("/issue-evidence")

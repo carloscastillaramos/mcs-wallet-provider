@@ -56,7 +56,7 @@ class ProviderSpringWiringRegressionTest {
             return new IdentityAccreditationService(jdbcTemplate,
                 mock(HolderIdentityCrypto.class),
                 mock(TrustedReniecEvidenceVerifier.class),
-                Clock.systemUTC());
+                Clock.systemUTC(), mock(pe.gob.mtc.walletprovider.service.EnrollmentService.class));
         }
     }
 }

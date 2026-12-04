@@ -42,7 +42,7 @@ public class HolderIdentityStatusService {
 
     public enum State {
         ACCREDITED, IDENTITY_REQUIRED, IDENTITY_PENDING,
-        IDENTITY_BLOCKED, INSTALLATION_INACTIVE
+        IDENTITY_BLOCKED, INSTALLATION_INACTIVE, DEVICE_REVOKED
     }
     public record Status(State state, boolean walletAccessAllowed, Instant checkedAt) { }
 
@@ -86,7 +86,9 @@ public class HolderIdentityStatusService {
             throw denied();
         }
         State state;
-        if (!"ACTIVE".equals(row.installationStatus())) {
+        if ("REVOKED".equals(row.installationStatus())) {
+            state = State.DEVICE_REVOKED;
+        } else if (!"ACTIVE".equals(row.installationStatus())) {
             state = State.INSTALLATION_INACTIVE;
         } else if (row.holderStatus() != null) {
             // Fail closed ante inconsistencia de datos o estado de titular bloqueado.

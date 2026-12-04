@@ -15,7 +15,7 @@ import java.util.UUID;
 
 /** Only the existing allowlisted Certify Cognito M2M principal can call this route. */
 @RestController
-@Profile("mtc-rc121-qa & !local & !mtc-lab-secure-auth & !mtc-lab-v076 & !prod & !production")
+@org.springframework.context.annotation.Conditional(pe.gob.mtc.walletprovider.deployment.MtcInstitutionalReleaseCondition.class)
 @ConditionalOnProperty(name="MTC_RC121_INSTITUTIONAL_SDJWT_ENABLED",havingValue="true")
 @RequestMapping("/api/v1/internal/identity/certify")
 public class Rc121InstitutionalIssuanceController {
